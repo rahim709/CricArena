@@ -1,6 +1,7 @@
 import './admin-refresh.test.mjs';
 import './shutdown.test.mjs';
 import './admin-bootstrap.test.mjs';
+import './public-sale.test.mjs';
 import './publication-save.test.mjs';
 import './auction-socket.test.mjs';
 import './bid-sync.test.mjs';

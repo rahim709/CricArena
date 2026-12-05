@@ -505,6 +505,11 @@ td { font-size: 16px; }
 .public-featured-player .public-current-player-name { color: #fff; font-size: 24px; }
 .public-featured-player .public-player-category { color: #c3daf0; }
 .public-featured-player > p { color: #b9d1e6; }
+.public-featured-player.is-sold { border-color: #6ed9a3; }
+.public-sold-badge { display: table; margin: 0 auto 18px; padding: 7px 20px; border-radius: 999px; background: #bbf7d0; color: #14532d; font-size: 14px; font-weight: 800; letter-spacing: .12em; }
+.public-sale-message { color: #fff; }
+.public-sale-message p { margin: 14px 0 0; }
+.public-sale-message p:last-child { color: #c3daf0; font-size: 14px; }
 .public-roster li { flex-direction: column; justify-content: center; gap: 10px; padding: 22px 0; }
 .public-roster .public-player-identity { max-width: 100%; width: 100%; gap: 12px; }
 .public-roster .public-player-identity strong { font-size: 14px; }
