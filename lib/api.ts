@@ -1,4 +1,5 @@
 import type {Admin, AdminSession, AuctionAction, AuctionSnapshot, PlayerFields, PublicSnapshot} from './types.ts';
+import {prepareImageUpload} from './image-upload.ts';
 
 async function read<T>(response:Response):Promise<T> {
   let body:unknown;
@@ -31,10 +32,12 @@ export async function loginAdmin(username:string,password:string) {
 export async function logoutAdmin() {return read<{ok:boolean}>(await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'}));}
 export async function loadPublicAuction(signal?:AbortSignal) {return read<PublicSnapshot>(await fetch('/api/auction/public',{cache:'no-store',signal}));}
 export async function editPlayerWithPhoto(version:number,id:string,player:PlayerFields,image:File) {
+  image=await prepareImageUpload(image);
   const form=new FormData();for(const [key,value] of Object.entries({version,id,...player}))form.set(key,String(value));form.set('image',image);
   return read<AuctionSnapshot>(await fetch('/api/auction/player-edit',{method:'POST',body:form,credentials:'same-origin'}));
 }
 export async function uploadTeamLogo(version:number,id:string,image:File) {
+  image=await prepareImageUpload(image,640);
   const form=new FormData();form.set('version',String(version));form.set('id',id);form.set('image',image);
   return read<AuctionSnapshot>(await fetch('/api/auction/team-logo',{method:'POST',body:form,credentials:'same-origin'}));
 }

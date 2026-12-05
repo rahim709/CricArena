@@ -15,6 +15,7 @@ export async function proxyBackend(request:Request, context:RouteContext, family
   if (!valid) return respond(Response.json({ error: 'Endpoint not found.' }, { status: 404 }));
   try {
     const imageEdit = family === 'auction' && ['player-edit','team-logo'].includes(suffix);
+    const imageRead=family==='auction' && (suffix.startsWith('photos/') || suffix.startsWith('team-logos/'));
     const headers:Record<string,string> = { 'Content-Type': imageEdit ? (request.headers.get('content-type') || '') : 'application/json' };
     if (request.headers.has('cookie')) headers.Cookie = request.headers.get('cookie')!;
     const base = (process.env.BACKEND_URL?.trim() || 'http://127.0.0.1:4000').replace(/\/$/, '');
@@ -42,19 +43,20 @@ export async function proxyBackend(request:Request, context:RouteContext, family
     const attempts=request.method==='GET'?2:1;
     for(let attempt=0;attempt<attempts;attempt++) {
       try {
-        upstream=await fetch(`${base}/api/${family}${suffix ? `/${suffix}` : ''}`, {method:request.method,headers,body,cache:'no-store',signal:AbortSignal.timeout(imageEdit?60000:request.method==='GET'?30000:45000)});
+        upstream=await fetch(`${base}/api/${family}${suffix ? `/${suffix}` : ''}${imageRead?new URL(request.url).search:''}`, {method:request.method,headers,body,cache:'no-store',signal:AbortSignal.timeout(imageEdit?60000:imageRead?30000:request.method==='GET'?10000:45000)});
         if(attempt+1<attempts && [502,503,504].includes(upstream.status)) {await upstream.body?.cancel();continue;}
+        if(imageRead && upstream.ok)break;
         responseBody=await upstream.arrayBuffer();
         break;
       } catch(error) {
         if(attempt+1===attempts)throw error;
       }
     }
-    if(!upstream || !responseBody)throw Error('No backend response.');
+    if(!upstream || (!responseBody && !(imageRead && upstream.ok)))throw Error('No backend response.');
     const responseHeaders = new Headers({ 'Cache-Control': 'no-store' });
     for (const key of ['content-type','content-disposition','set-cookie','x-content-type-options','content-security-policy']) if (upstream.headers.has(key)) responseHeaders.set(key, upstream.headers.get(key)!);
     if ((suffix.startsWith('photos/') || suffix.startsWith('team-logos/')) && upstream.ok && upstream.headers.has('cache-control')) responseHeaders.set('Cache-Control',upstream.headers.get('cache-control')!);
-    return respond(new Response(responseBody, { status: upstream.status, headers: responseHeaders }));
+    return respond(new Response(imageRead && upstream.ok?upstream.body:responseBody, { status: upstream.status, headers: responseHeaders }));
   } catch(cause) {
     const error=toError(cause);
     console.error('Auction backend request failed:',(error.cause && typeof error.cause==='object' && 'code' in error.cause ? error.cause.code : error.name) || 'NetworkError',request.method,family);

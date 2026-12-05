@@ -33,6 +33,7 @@ function PlayerFields({ player, setPlayer }:{player:PlayerDraft;setPlayer:(playe
 export default function AuctionPanel() {
   const [admin, setAdmin] = useState<Admin|null>(null);
   const bootstrapController = useRef<AbortController|null>(null);
+  const bootstrapLoading = useRef(true);
   const [loginProfile,setLoginProfile] = useState<LoginProfile|null>(null);
   const [loginName, setLoginName] = useState(''), [loginPassword, setLoginPassword] = useState(''), [loginError, setLoginError] = useState('');
   const adminRef = useRef<Admin|null>(null);
@@ -136,6 +137,7 @@ export default function AuctionPanel() {
     let cancelled = false;
     const controller = new AbortController();
     bootstrapController.current=controller;
+    bootstrapLoading.current=true;
     try { setLegacyAvailable(!!localStorage.getItem('spl_season2_auction_v1')); } catch {}
     async function initialize() {
       try {
@@ -147,6 +149,7 @@ export default function AuctionPanel() {
         if(result.snapshot)accept(result.snapshot);
         else if(result.error){const error=toError(result.error);if(error.status===401)expireSession();else{setLoadError(error.message);setSaveStatus('● Server unavailable');}}
       } catch(cause) { const error=toError(cause);if(!cancelled && !controller.signal.aborted)setLoginError(error.message);}
+      finally {if(!cancelled && bootstrapController.current===controller){bootstrapLoading.current=false;void adminRefresh.current?.resume();}}
     }
     void initialize();
     return () => { cancelled = true;controller.abort(); };
@@ -156,7 +159,7 @@ export default function AuctionPanel() {
     const controller=new AbortController();
     const refreshQueue=new AdminRefresh({
       version:()=>version.current,
-      blocked:()=>pending.current || bidManager.isSyncing,
+      blocked:()=>bootstrapLoading.current || pending.current || bidManager.isSyncing,
       load:()=>loadAuction(controller.signal),
       accept,
       error:cause=>{const error=toError(cause);if(error.status===401)expireSession();else{setLoadError(error.message);setSaveStatus('● Reconnecting…');}},
@@ -197,8 +200,8 @@ export default function AuctionPanel() {
     if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>15*1024*1024) {
       setNotice('Choose a JPEG, PNG or WebP logo up to 15 MB.','error');return;
     }
-    const expectedVersion=version.current;
     await mutate(async()=>{
+      const expectedVersion=version.current;
       const result=await uploadTeamLogo(expectedVersion,team.id,file);
       // Keep an unsaved name/rules draft while applying the freshly saved logo.
       if(settingsVersion.current===expectedVersion) {
@@ -308,7 +311,7 @@ export default function AuctionPanel() {
     bootstrapController.current?.abort();
     try { const result=await loginAdmin(loginName,loginPassword);adminRef.current=result.admin;setAdmin(result.admin);setLoginPassword('');await refresh(); }
     catch(cause){const error=toError(cause);setLoginError(error.message);}
-    finally{pending.current=false;setBusy(false);}
+    finally{pending.current=false;setBusy(false);void adminRefresh.current?.resume();}
   }
   async function signOut() {
     if(pending.current)return;pending.current=true;setBusy(true);

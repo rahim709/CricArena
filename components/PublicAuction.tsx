@@ -3,6 +3,7 @@ import {toError} from '../lib/types';
 import {publicSale} from '../lib/public-sale';
 import type {PublicSale} from '../lib/public-sale';
 import PublicLivePlayer from './PublicLivePlayer';
+import {AuctionCountdown,LastSynced} from './PublicAuctionTime';
 import type {PublicSnapshot} from '../lib/types';
 import {connectAuctionSocket} from '../lib/auction-socket';
 import SquadScroll from './SquadScroll';
@@ -17,21 +18,14 @@ const fmt = (number:number) => Number(number).toLocaleString('en-IN');
 function scheduledDate(value:string|null) {
   return value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }).format(new Date(value)) + ' IST' : 'Start time will be announced soon';
 }
-function countdown(value:string|null, now:number|null) {
-  if (!value || now === null) return null;
-  const difference = Math.max(0, new Date(value).getTime() - now);
-  if (!difference) return 'Scheduled time reached. Connecting to the live auction…';
-  const seconds = Math.floor(difference / 1000);
-  return `${Math.floor(seconds / 86400)}d ${Math.floor(seconds / 3600) % 24}h ${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`;
-}
 export default function PublicAuction() {
   const [feed,setFeed]=useState<{data:PublicSnapshot|null;sale:PublicSale|null}>({data:null,sale:null});
   const {data,sale}=feed;
   const [error,setError]=useState('');
   function setData(next:PublicSnapshot) {
-    setFeed(previous=>({data:next,sale:publicSale(previous.data,next,previous.sale)}));
+    setFeed(previous=>previous.data && next.version<previous.data.version?previous:{data:next,sale:publicSale(previous.data,next,previous.sale)});
   }
-  const [now, setNow] = useState<number|null>(null), [lastUpdate, setLastUpdate] = useState<number|null>(null);
+  const [lastUpdate, setLastUpdate] = useState<number|null>(null);
   const [search, setSearch] = useState(''), [retry, setRetry] = useState(0);
   useEffect(() => {
     let cancelled = false, inFlight = false, queued = false, latestVersion=-1, receivedSnapshot=0;
@@ -49,19 +43,17 @@ export default function PublicAuction() {
     const disconnect=connectAuctionSocket(snapshot=>{if(!cancelled && snapshot.version>=latestVersion){receivedSnapshot++;latestVersion=snapshot.version;setData(snapshot);setError('');setLastUpdate(Date.now());}},()=>{/* The transport retries and fetches saved results during an outage. */});
     return () => { cancelled = true;disconnect();controller.abort(); };
   }, [retry]);
-  useEffect(() => { setNow(Date.now()); const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
   const publication = data?.publication;
   const status = publication?.status;
   const teams = data?.teams || [];
   const visibleTeams = prioritizeJaneradhar(teams.filter(team => team.name.toLowerCase().includes(search.toLowerCase()) || team.players.some(player => player.name.toLowerCase().includes(search.toLowerCase()))));
-  const timeRemaining = publication ? countdown(publication.startsAt, now) : null;
   return <div className="public-site">
     <header className="public-header"><div className="public-container public-header-inner"><Link className="public-brand" href="/" aria-label="SPL home"><SplLogo inverse /></Link><nav aria-label="Main navigation"><a href="#auction">Auction</a><a href="#teams">Team squads</a><Link className="public-admin-link" href="/admin">Login <span aria-hidden="true">↗</span></Link></nav></div></header>
     <main className="public-main">
       <section className="public-hero public-container" id="auction">
         <div className="public-hero-copy"><div className={`public-status ${status?.toLowerCase() || 'loading'}`} role="status"><span aria-hidden="true"/>{status === 'LIVE' ? 'SPL auction is live' : status === 'COMPLETE' ? 'SPL auction is completed' : status === 'UPCOMING' ? 'SPL auction is upcoming' : 'Connecting to SPL…'}</div><h1>Every bid.<br/>Every big signing.</h1><section className="public-stat-strip" aria-label="Auction numbers"><div><strong>{data ? teams.length : '—'}</strong><span>Franchises</span></div><div><strong>{data ? data.totalPlayers : '—'}</strong><span>Players in the pool</span></div><div><strong>{data ? data.soldCount : '—'}</strong><span>Players sold</span></div><div><strong>{data ? data.availableCount : '—'}</strong><span>Yet to go under the hammer</span></div></section></div>
         <section className={`public-live-board${status === 'LIVE' ? ' is-live' : ''}`} id="live-board" aria-label="Auction scoreboard"><div className="public-board-heading"><span>SPL AUCTION CENTRE</span><span className="public-board-state">{status === 'LIVE' ? 'LIVE' : 'SEASON 02'}</span></div>
-          {!data ? <div className="public-board-body"><span className="public-kicker">{error ? 'CONNECTION UNAVAILABLE' : 'JUST A MOMENT'}</span><h2>{error ? 'We’ll be back shortly.' : 'Getting the latest updates…'}</h2><p>{error ? 'The auction feed could not be reached. We’re trying to reconnect.' : 'Loading the auction schedule and team squads.'}</p>{error && <button className="public-retry" onClick={() => setRetry(value => value + 1)}>Try again</button>}</div> : status === 'LIVE' ? <PublicLivePlayer data={data} sale={sale}/> : status === 'COMPLETE' ? <><div className="public-board-body"><span className="public-player-category">SEASON 2 · FINAL SQUADS</span><h2>Ready for<br/>the first ball.</h2><p>All the auction results, in one place.</p><div className="public-final-count"><strong>{data.soldCount}</strong><span>players signed across {teams.length} teams</span></div><a className="public-board-link" href="#teams">View the final squads →</a></div><div className="public-board-footer">Auction marked complete by the organiser</div></> : <><div className="public-board-body"><span className="public-player-category">SAVE THE DATE</span><h2>The auction<br/>is coming.</h2><p className="public-scheduled-date">{scheduledDate(publication?.startsAt || null)}</p>{timeRemaining && <div className="public-countdown"><span>COUNTDOWN TO THE SCHEDULED START</span><strong>{timeRemaining}</strong></div>}<p className="public-schedule-note">{publication?.startsAt ? 'The auction goes live automatically at the scheduled start.' : 'The organiser will announce the auction start time.'}</p></div></>}
+          {!data ? <div className="public-board-body"><span className="public-kicker">{error ? 'CONNECTION UNAVAILABLE' : 'JUST A MOMENT'}</span><h2>{error ? 'We’ll be back shortly.' : 'Getting the latest updates…'}</h2><p>{error ? 'The auction feed could not be reached. We’re trying to reconnect.' : 'Loading the auction schedule and team squads.'}</p>{error && <button className="public-retry" onClick={() => setRetry(value => value + 1)}>Try again</button>}</div> : status === 'LIVE' ? <PublicLivePlayer data={data} sale={sale}/> : status === 'COMPLETE' ? <><div className="public-board-body"><span className="public-player-category">SEASON 2 · FINAL SQUADS</span><h2>Ready for<br/>the first ball.</h2><p>All the auction results, in one place.</p><div className="public-final-count"><strong>{data.soldCount}</strong><span>players signed across {teams.length} teams</span></div><a className="public-board-link" href="#teams">View the final squads →</a></div><div className="public-board-footer">Auction marked complete by the organiser</div></> : <><div className="public-board-body"><span className="public-player-category">SAVE THE DATE</span><h2>The auction<br/>is coming.</h2><p className="public-scheduled-date">{scheduledDate(publication?.startsAt || null)}</p>{publication?.startsAt && <AuctionCountdown startsAt={publication.startsAt}/>}<p className="public-schedule-note">{publication?.startsAt ? 'The auction goes live automatically at the scheduled start.' : 'The organiser will announce the auction start time.'}</p></div></>}
         </section>
       </section>
       <div className="public-container">
@@ -72,6 +64,6 @@ export default function PublicAuction() {
         </section>
       </div>
     </main>
-    <footer className="public-footer"><div className="public-container"><span>SEMAPUR PREMIER LEAGUE <b>SEASON 2</b></span><span>{error ? 'Feed reconnecting' : lastUpdate && now ? `Last synced ${Math.max(0,Math.floor((now-lastUpdate)/1000))}s ago` : 'Official auction tracker'}</span><div className="public-developer-credit"><span>Developed by <strong>Rahim</strong></span><span>For website and app development, contact <a href="mailto:abdurrahimer2004@gmail.com">abdurrahimer2004@gmail.com</a></span></div></div></footer>
+    <footer className="public-footer"><div className="public-container"><span>SEMAPUR PREMIER LEAGUE <b>SEASON 2</b></span><LastSynced error={!!error} lastUpdate={lastUpdate}/><div className="public-developer-credit"><span>Developed by <strong>Rahim</strong></span><span>For website and app development, contact <a href="mailto:abdurrahimer2004@gmail.com">abdurrahimer2004@gmail.com</a></span></div></div></footer>
   </div>;
 }

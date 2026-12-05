@@ -4,6 +4,32 @@ import {connectAuctionSocket} from '../lib/auction-socket.ts';
 import {socketConfig,availableSocketConfig} from '../lib/socket-config.ts';
 const flush=async()=>{for(let i=0;i<10;i++)await Promise.resolve();};
 const snapshot={version:1,currentBid:1700,publication:{status:'LIVE',startsAt:null,announcement:''},totalPlayers:115,soldCount:0,availableCount:115,teams:[],currentPlayer:null,highestBidder:null};
+test('older pushed snapshots cannot roll back newer auction results',async()=>{
+ const handlers=new Map(),versions=[];
+ const stop=connectAuctionSocket(data=>versions.push(data.version),()=>{},{
+  getConfig:async()=>({url:'ws://localhost:4000/api/auction/socket'}),
+  createSocket:()=>({addEventListener:(event,callback)=>handlers.set(event,callback),close:()=>{}}),
+ });
+ await flush();
+ for(const version of [5,3,6])handlers.get('message')({data:JSON.stringify({type:'snapshot',data:{...snapshot,version}})});
+ assert.deepEqual(versions,[5,6]);stop();
+});
+test('returning to the tab reconnects once and ignores an older unfinished discovery',async t=>{
+ const originalWindow=globalThis.window,originalDocument=globalThis.document;
+ t.after(()=>{if(originalWindow===undefined)delete globalThis.window;else globalThis.window=originalWindow;if(originalDocument===undefined)delete globalThis.document;else globalThis.document=originalDocument;});
+ const events=new EventTarget();globalThis.window=events;globalThis.document=events;events.visibilityState='visible';
+ const discoveries=[];let sockets=0,reads=0;
+ const stop=connectAuctionSocket(()=>{},()=>{},{
+  getConfig:()=>new Promise(resolve=>discoveries.push(resolve)),
+  readSnapshot:async()=>{reads++;return snapshot;},
+  createSocket:()=>{sockets++;return {addEventListener:()=>{},close:()=>{}};},
+ });
+ events.dispatchEvent(new Event('visibilitychange'));assert.equal(discoveries.length,2);
+ discoveries[1]({url:'ws://localhost:4000/api/auction/socket'});await flush();
+ discoveries[0]({url:'ws://localhost:4000/api/auction/socket'});await flush();
+ assert.equal(sockets,1);assert.equal(reads,1);stop();
+ events.dispatchEvent(new Event('online'));assert.equal(discoveries.length,2);
+});
 test('WebSocket client applies pushed snapshots without fetching after each message',async()=>{
  const handlers=new Map();let configs=0,updates=0,closed=0;const status=[];
  const stop=connectAuctionSocket(data=>{updates++;assert.equal(data.currentBid,1700);},value=>status.push(value),{

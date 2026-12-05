@@ -2,6 +2,7 @@ import './admin-refresh.test.mjs';
 import './shutdown.test.mjs';
 import './admin-bootstrap.test.mjs';
 import './public-sale.test.mjs';
+import './image-upload.test.mjs';
 import './publication-save.test.mjs';
 import './auction-socket.test.mjs';
 import './bid-sync.test.mjs';
@@ -102,6 +103,18 @@ test('player photo proxy preserves image bytes and caching without exposing back
   globalThis.fetch=async url=>{assert.ok(url.endsWith('/api/auction/photos/spl_49'));return new Response('photo-bytes',{headers:{'Content-Type':'image/jpeg','Cache-Control':'public, max-age=3600','X-Content-Type-Options':'nosniff'}});};
   const response=await GET(new Request('http://frontend.local/api/auction/photos/spl_49'),context(['photos','spl_49']));
   assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'image/jpeg');assert.equal(response.headers.get('cache-control'),'public, max-age=3600');assert.equal(await response.text(),'photo-bytes');
+});
+test('photo proxy streams bytes without waiting for the full image and preserves its revision',async t=>{
+ const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original;});
+ let controller;
+ globalThis.fetch=async url=>{
+  assert.ok(url.endsWith('/api/auction/photos/p1?v=new'));
+  return new Response(new ReadableStream({start(value){controller=value;}}),{headers:{'Content-Type':'image/webp','Cache-Control':'public, max-age=3600'}});
+ };
+ const response=await GET(new Request('http://frontend.local/api/auction/photos/p1?v=new'),context(['photos','p1']));
+ assert.equal(response.status,200);
+ controller.enqueue(new TextEncoder().encode('image'));controller.close();
+ assert.equal(await response.text(),'image');
 });
 
 test('photo edit client and proxy preserve multipart boundaries and image bytes',async t=>{
