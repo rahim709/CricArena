@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {loadAdminBootstrap} from '../lib/admin-bootstrap.ts';
+test('session is reported while auction data is still loading',async()=>{
+ let resolveAuction,reported;
+ const auction=new Promise(resolve=>{resolveAuction=resolve;});
+ const identity={admin:{id:'admin'}};
+ const result=loadAdminBootstrap(async()=>identity,()=>auction,value=>{reported=value;});
+ await Promise.resolve();
+ assert.equal(reported,identity);
+ resolveAuction({version:4});
+ assert.equal((await result).snapshot.version,4);
+});
 test('admin session and saved auction load concurrently',async()=>{
  let resolveSession,auctionStarted=false;
  const session=new Promise(resolve=>{resolveSession=resolve;});

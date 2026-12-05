@@ -31,7 +31,8 @@ function PlayerFields({ player, setPlayer }:{player:PlayerDraft;setPlayer:(playe
   return <><label>Player Name<input required value={player.name} onChange={e => setPlayer({ ...player, name: e.target.value })} /></label><label>Category<input value={player.category} readOnly aria-readonly="true" className="read-only-field"/></label><label>Base Price<input required type="number" min="1" step="1" value={player.basePrice} onChange={e => setPlayer({ ...player, basePrice: e.target.value })} /></label></>;
 }
 export default function AuctionPanel() {
-  const [admin, setAdmin] = useState<Admin|null>(null), [authChecked, setAuthChecked] = useState(false);
+  const [admin, setAdmin] = useState<Admin|null>(null);
+  const bootstrapController = useRef<AbortController|null>(null);
   const [loginProfile,setLoginProfile] = useState<LoginProfile|null>(null);
   const [loginName, setLoginName] = useState(''), [loginPassword, setLoginPassword] = useState(''), [loginError, setLoginError] = useState('');
   const adminRef = useRef<Admin|null>(null);
@@ -134,15 +135,18 @@ export default function AuctionPanel() {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
+    bootstrapController.current=controller;
     try { setLegacyAvailable(!!localStorage.getItem('spl_season2_auction_v1')); } catch {}
     async function initialize() {
       try {
-        const result=await loadAdminBootstrap(()=>getAdminSession(controller.signal),()=>loadAuction(controller.signal));
-        if(cancelled)return;
-        adminRef.current=result.session.admin;setAdmin(result.session.admin);setLoginProfile(result.session.loginProfile || null);setAuthChecked(true);
+        const result=await loadAdminBootstrap(()=>getAdminSession(controller.signal),()=>loadAuction(controller.signal),identity=>{
+          if(cancelled || controller.signal.aborted)return;
+          adminRef.current=identity.admin;setAdmin(identity.admin);setLoginProfile(identity.loginProfile || null);
+        });
+        if(cancelled || controller.signal.aborted)return;
         if(result.snapshot)accept(result.snapshot);
         else if(result.error){const error=toError(result.error);if(error.status===401)expireSession();else{setLoadError(error.message);setSaveStatus('● Server unavailable');}}
-      } catch(cause) { const error=toError(cause);if(!cancelled){setLoginError(error.message);setAuthChecked(true);}}
+      } catch(cause) { const error=toError(cause);if(!cancelled && !controller.signal.aborted)setLoginError(error.message);}
     }
     void initialize();
     return () => { cancelled = true;controller.abort(); };
@@ -301,6 +305,7 @@ export default function AuctionPanel() {
   }
   async function signIn(event:FormEvent<HTMLFormElement>) {
     event.preventDefault(); if(pending.current)return;pending.current=true;setBusy(true);setLoginError('');
+    bootstrapController.current?.abort();
     try { const result=await loginAdmin(loginName,loginPassword);adminRef.current=result.admin;setAdmin(result.admin);setLoginPassword('');await refresh(); }
     catch(cause){const error=toError(cause);setLoginError(error.message);}
     finally{pending.current=false;setBusy(false);}
@@ -311,7 +316,6 @@ export default function AuctionPanel() {
     catch(cause){const error=toError(cause);setNotice(error.message);}
     finally {pending.current=false;setBusy(false);}
   }
-  if (!authChecked) return <main><div className="card">Checking admin session…</div></main>;
   if (!admin) return <main className="login-page"><section className="card login-card"><Link className="login-public-link" href="/">← Back to the public auction</Link><span className="eyebrow">SPL SEASON 2</span><h1>{loginProfile?.displayName ? `Welcome, ${loginProfile.displayName}` : 'Auction admin'}</h1><p>Sign in to manage players, teams and live bidding.</p><form onSubmit={signIn}><label>Email or phone<input required placeholder="Email address or phone number" autoComplete="username" value={loginName} onChange={e=>setLoginName(e.target.value)} disabled={busy}/></label><label>Password<input required type="password" autoComplete="current-password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} disabled={busy}/></label>{loginError&&<div className="alert-box" role="alert">{loginError}</div>}<button className="btn btn-primary" disabled={busy}>{busy?'Signing in…':'Sign in'}</button></form></section></main>;
   if (!ready || !state) return <main><div className="card"><h2>{loadError ? 'Backend connection needed' : 'Loading auction…'}</h2><p role="status">{loadError || 'Getting teams and players from the server.'}</p>{loadError && <button className="btn btn-primary" onClick={refresh}>Retry connection</button>}</div></main>;
   const displayTeams = prioritizeJaneradhar(state.teams);

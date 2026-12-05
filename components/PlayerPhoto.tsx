@@ -5,7 +5,8 @@ import { useState } from 'react';
 const fallback = '/assets/players/default-player.svg';
 function PhotoSources({ sources, name, size, className, eager }:{sources:string[];name?:string;size:number;className?:string;eager?:boolean}) {
   const [index, setIndex] = useState(0);
-  return <Image loading={eager?'eager':'lazy'} fetchPriority={eager?'high':undefined} className={`player-photo ${className || ''}`} src={sources[index]} width={size} height={size} alt={name ? `${name} — player portrait` : 'Cricket player'} onError={() => { if (index < sources.length - 1) setIndex(index + 1); }} />;
+  // Uploaded images are served by our API; avoid an extra production optimizer fetch.
+  return <Image unoptimized={sources[index].startsWith('/api/auction/photos/')} loading={eager?'eager':'lazy'} fetchPriority={eager?'high':undefined} className={`player-photo ${className || ''}`} src={sources[index]} width={size} height={size} alt={name ? `${name} — player portrait` : 'Cricket player'} onError={() => { if (index < sources.length - 1) setIndex(index + 1); }} />;
 }
 export default function PlayerPhoto({ player, size = 160, className = '', onEdit, eager = false }:{player?:Pick<Player,'id'|'name'|'photo'>|null;size?:number;className?:string;onEdit?:()=>void;eager?:boolean}) {
   const photo = player?.photo;
