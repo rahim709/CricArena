@@ -1,0 +1,27 @@
+{
+  "name": "cricarena-spl-auction",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --webpack --hostname 0.0.0.0",
+    "build": "next build --webpack",
+    "start": "next start --hostname 0.0.0.0",
+    "test": "node --import ./tests/register-typescript.mjs tests/api.test.mjs",
+    "dev:all": "node scripts/dev-all.mjs",
+    "backend:separate": "node scripts/separate-backend.mjs",
+    "typecheck": "tsc --noEmit",
+    "push:github": "node scripts/push-github.mjs"
+  },
+  "dependencies": {
+    "next": "^16.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "type": "module",
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "@types/node": "^20.19.43",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3"
+  }
+}

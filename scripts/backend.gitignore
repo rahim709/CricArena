@@ -1,0 +1,117 @@
+# Dependencies and package-manager caches
+node_modules
+node_modules/
+.pnp.*
+.yarn/cache/
+.pnpm-store/
+
+# Environment secrets (templates are safe to commit)
+.env
+.env.*
+!.env.example
+!.env.*.example
+.npmrc
+.yarnrc
+.yarnrc.yml
+
+# Credentials and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials.json
+credentials.*.json
+service-account*.json
+serviceAccount*.json
+*-firebase-adminsdk-*.json
+secrets.json
+secrets.*.json
+secrets/
+.ssh/
+.aws/
+.kube/
+
+# Build output, hosting metadata and caches
+.next/
+out/
+dist/
+build/
+.vercel/
+.netlify/
+.turbo/
+.cache/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+
+# Logs, temporary files, database dumps and backups
+*.log
+logs/
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+data/
+backups/
+*.sql
+*.sqlite
+*.sqlite3
+*.db
+*.rdb
+dump/
+
+# Local editor, OS and agent settings
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.codex/
+.agents/
+
+# Local upload/maintenance reports
+reports/
+
+
+# Generated test, profiling, and performance reports
+test-results/
+playwright-report/
+blob-report/
+reports/
+benchmark-results/
+*.lcov
+*.cpuprofile
+*.heapprofile
+*.heapsnapshot
+report.*.json
+
+# Additional local caches and scratch files
+.eslintcache
+.stylelintcache
+.swc/
+.parcel-cache/
+.webpack/
+.npm/
+.yarn/unplugged/
+.yarn/install-state.gz
+tmp/
+temp/
+.tmp/
+.temp/
+*.bak
+*.backup
+core.[0-9]*
+
+# Local export archives at the repository root
+/*.zip
+/*.tar
+/*.tar.gz
+/*.tgz
+/*.bson
+/*.archive

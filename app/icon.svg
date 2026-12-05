@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="52" height="60" color="#194b7d" viewBox="0 0 52 60" fill="none" role="img" aria-label="SPL cricket logo">
+      <path d="M26 3 47 10v20c0 12-9 21-21 27C14 51 5 42 5 30V10L26 3Z" fill="#194b7d"/>
+      <path d="M26 7 43 13v17c0 10-7 18-17 23C16 48 9 40 9 30V13L26 7Z" stroke="white" stroke-opacity=".28"/>
+      <path d="M17 26v15m7-15v15m7-15v15M15 24h11m1 0h6" stroke="white" stroke-width="2.8" stroke-linecap="round"/>
+      <path d="m29 19 8-9" stroke="#D9B96B" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="m23 24 6-7 5 4-6 7a3 3 0 0 1-5-4Z" fill="#D9B96B"/>
+      <circle cx="36.5" cy="37" r="4.5" fill="#D9B96B"/>
+      <path d="M35 33.5c2 2 3 4 3 7" stroke="#173E66" stroke-width="1" stroke-dasharray="1.2 1.2"/>
+    </svg>
