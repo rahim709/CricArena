@@ -10,6 +10,8 @@ type Dependencies={
 const fields=['status','startsAt','announcement'] as const;
 // Retry only explicit version conflicts. Never repeat an ambiguous failed write.
 export async function savePublicationChange(baseline:Publication,target:Publication,dependencies:Dependencies) {
+  if(baseline.status!=='UPCOMING' && target.status==='UPCOMING' && target.startsAt && Date.parse(target.startsAt)<=Date.now())
+    target={...target,startsAt:null};
   const changed=fields.filter(field=>baseline[field]!==target[field]);
   function merge(current:Publication) {
     if(changed.some(field=>current[field]!==baseline[field] && current[field]!==target[field])) {

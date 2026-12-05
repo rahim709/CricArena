@@ -3,6 +3,21 @@ import assert from 'node:assert/strict';
 import {savePublicationChange} from '../lib/publication-save.ts';
 const baseline={status:'UPCOMING',startsAt:null,announcement:''},target={...baseline,status:'LIVE'};
 const conflict=()=>Object.assign(Error('Version conflict'),{status:409});
+test('returning a live auction to Upcoming clears an expired start and persists that intent through conflicts',async()=>{
+ const live={status:'LIVE',startsAt:'2000-01-01T00:00:00.000Z',announcement:'Welcome'};
+ let sends=0;
+ const result=await savePublicationChange(live,{...live,status:'UPCOMING'},{version:()=>4,load:async()=>({version:5,state:{publication:live}}),send:async(version,action)=>{
+  assert.equal(action.publication.status,'UPCOMING');assert.equal(action.publication.startsAt,null);
+  if(++sends===1)throw conflict();
+  return {version:version+1,state:{publication:action.publication}};
+ }});
+ assert.equal(sends,2);assert.equal(result.state.publication.status,'UPCOMING');assert.equal(result.state.publication.announcement,'Welcome');
+});
+test('returning to Upcoming preserves a future scheduled start',async()=>{
+ const live={status:'LIVE',startsAt:'2999-01-01T00:00:00.000Z',announcement:''};
+ const result=await savePublicationChange(live,{...live,status:'UPCOMING'},{version:()=>4,load:async()=>{throw Error('Unexpected read');},send:async(version,action)=>({version:5,state:{publication:action.publication}})});
+ assert.equal(result.state.publication.startsAt,live.startsAt);
+});
 test('manual live uses the current version without a preliminary load',async()=>{
  let loads=0;const result={version:8,state:{publication:target}};
  assert.equal(await savePublicationChange(baseline,target,{version:()=>7,load:async()=>{loads++;},send:async(version,action)=>{assert.equal(version,7);assert.equal(action.publication.status,'LIVE');return result;}}),result);
