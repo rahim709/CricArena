@@ -16,7 +16,6 @@ export async function proxyBackend(request:Request, context:RouteContext, family
   try {
     const imageEdit = family === 'auction' && ['player-edit','team-logo'].includes(suffix);
     const headers:Record<string,string> = { 'Content-Type': imageEdit ? (request.headers.get('content-type') || '') : 'application/json' };
-    if (process.env.BACKEND_API_TOKEN) headers.Authorization = `Bearer ${process.env.BACKEND_API_TOKEN}`;
     if (request.headers.has('cookie')) headers.Cookie = request.headers.get('cookie')!;
     const base = (process.env.BACKEND_URL?.trim() || 'http://127.0.0.1:4000').replace(/\/$/, '');
     const target=new URL(base);

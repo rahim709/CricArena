@@ -1,3 +1,4 @@
+import {disableBackendApiToken} from './configure-backend.mjs';
 import {spawnSync} from 'node:child_process';
 import {existsSync,copyFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -21,6 +22,7 @@ try {
  if(process.argv.includes('--check')) {
   for(const repository of repositories)console.log(repository.directory+' → '+repository.url);
  } else {
+  await disableBackendApiToken(backend);
   copyFileSync(join(frontend,'scripts/backend.gitignore'),join(backend,'.gitignore'));
   copyFileSync(join(frontend,'scripts/backend.production.env.example'),join(backend,'.env.production.example'));
   for(const {directory,url} of repositories) {

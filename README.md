@@ -24,7 +24,7 @@ npm run dev
 
 Open http://localhost:3000 for the public SPL landing page. Visit http://localhost:3000/admin to sign in and run the auction. The configured admin email/phone and password are in the ignored `CricArena-Backend/.env` file (`ADMIN_USERNAME` and `ADMIN_PASSWORD`). The database account and auction admin account are separate credentials.
 
-This workspace already has local environment files configured. On a fresh checkout, copy the example environment files, supply MongoDB credentials and a strong admin password, and set the same `BACKEND_API_TOKEN` in both projects. Never put the database URI or API token in a `NEXT_PUBLIC_` variable.
+This workspace already has local environment files configured. On a fresh checkout, copy the example environment files, supply MongoDB credentials and a strong admin password, and configure BACKEND_URL on the frontend server. Never put database or Supabase secrets in a NEXT_PUBLIC_ variable.
 
 ## MongoDB data
 
@@ -84,4 +84,6 @@ The frontend pages and components use .tsx, API routes and libraries use .ts, an
 
 Run `npm run push:github` from CricArena in a terminal authenticated with GitHub. It applies the backend ignore rules, commits each folder separately, and pushes main to rahim709/CricArena and rahim709/CricArena-Backend. It never force-pushes and refuses to change an origin that points to another repository. Use `npm run push:github -- --check` to inspect the selected folders without changing Git state.
 
-The backend production environment template is scripts/backend.production.env.example; the publish command also copies it to the backend as .env.production.example. Set actual values in the hosting dashboard. Configure BACKEND_URL, the matching BACKEND_API_TOKEN, and SITE_URL on the frontend server. Keep MongoDB and Supabase credentials on the backend. Rotate credentials previously shared in chat before deploying.
+The backend production environment template is scripts/backend.production.env.example; the publish command also copies it to the backend as .env.production.example. Set actual values in the hosting dashboard. Configure BACKEND_URL on the frontend server. SITE_URL is optional. Keep MongoDB and Supabase credentials on the backend. Rotate credentials previously shared in chat before deploying.
+
+The frontend uses one server-side BACKEND_URL for all auth, auction, upload, and public-feed proxy requests. API-token protection is disabled by running `npm run backend:disable-token` from the frontend; the publish command also applies this change. Admin login and all administrative permissions stay enforced. Redeploy both services after this change.

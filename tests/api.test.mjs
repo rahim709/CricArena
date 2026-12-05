@@ -4,13 +4,13 @@ import { GET, POST } from '../app/api/auction/[[...path]]/route.ts';
 import { loadAuction, sendAction } from '../lib/api.ts';
 const context = path => ({ params: Promise.resolve({ path }) });
 
-test('proxy forwards actions and server-only token without leaking it', async t => {
+test('proxy routes actions through BACKEND_URL without requiring an API token', async t => {
   const originalFetch = globalThis.fetch, originalURL = process.env.BACKEND_URL, originalToken = process.env.BACKEND_API_TOKEN;
   t.after(() => { globalThis.fetch = originalFetch; if (originalURL === undefined) delete process.env.BACKEND_URL; else process.env.BACKEND_URL = originalURL; if (originalToken === undefined) delete process.env.BACKEND_API_TOKEN; else process.env.BACKEND_API_TOKEN = originalToken; });
   process.env.BACKEND_URL = 'http://private-backend:4000'; process.env.BACKEND_API_TOKEN = 'private-test-token';
   globalThis.fetch = async (url, options) => {
     assert.equal(url, 'http://private-backend:4000/api/auction/actions');
-    assert.equal(options.headers.Authorization, 'Bearer private-test-token');
+    assert.equal(options.headers.Authorization, undefined);
     assert.equal(options.cache, 'no-store'); assert.deepEqual(JSON.parse(options.body), { version: 1, action: { type: 'undo' } });
     return Response.json({ version: 2, historyCount: 0 });
   };
