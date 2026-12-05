@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --webpack --hostname 0.0.0.0",
+    "dev": "node --trace-warnings node_modules/next/dist/bin/next dev --webpack --hostname 0.0.0.0 --port 3000",
     "build": "next build --webpack",
     "start": "next start --hostname 0.0.0.0",
     "test": "node --import ./tests/register-typescript.mjs tests/api.test.mjs",
@@ -13,7 +13,14 @@
     "push:github": "node scripts/push-github.mjs",
     "backend:disable-token": "node scripts/configure-backend.mjs",
     "backend:scheduled-live": "node scripts/enable-scheduled-live.mjs",
-    "backend:live-controls": "node scripts/enable-live-controls.mjs"
+    "backend:live-controls": "node scripts/enable-live-controls.mjs",
+    "backend:bid-batching": "node scripts/enable-bid-batching.mjs",
+    "backend:realtime": "node scripts/enable-realtime.mjs",
+    "dev:frontend": "npm run dev",
+    "backend:websocket": "node scripts/enable-websocket.mjs",
+    "dev:prepare": "node scripts/enable-websocket.mjs",
+    "test:backend": "node scripts/test-local-backend.mjs",
+    "test:backend:patch": "node scripts/test-backend-patch.mjs"
   },
   "dependencies": {
     "next": "^16.0.0",
@@ -25,6 +32,7 @@
     "typescript": "^5.9.3",
     "@types/node": "^20.19.43",
     "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3"
+    "@types/react-dom": "^19.2.3",
+    "ws": "^8.19.0"
   }
 }

@@ -122,3 +122,6 @@ core.[0-9]*
 /*.tgz
 /*.bson
 /*.archive
+
+# Generated local backend runtime; source remains in the sibling backend repo
+.local-backend/

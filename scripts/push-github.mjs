@@ -1,3 +1,5 @@
+import {enableWebSocket} from './enable-websocket.mjs';
+import {enableBidBatching} from './enable-bid-batching.mjs';
 import {enableLiveControls} from './enable-live-controls.mjs';
 import {enableScheduledLive} from './enable-scheduled-live.mjs';
 import {disableBackendApiToken} from './configure-backend.mjs';
@@ -27,6 +29,8 @@ try {
   await disableBackendApiToken(backend);
   await enableScheduledLive(backend);
   await enableLiveControls(backend);
+  await enableBidBatching(backend);
+  await enableWebSocket(backend);
   copyFileSync(join(frontend,'scripts/backend.gitignore'),join(backend,'.gitignore'));
   copyFileSync(join(frontend,'scripts/backend.production.env.example'),join(backend,'.env.production.example'));
   for(const {directory,url} of repositories) {

@@ -14,7 +14,7 @@ async function fixture(status) {
 test('Upcoming and Complete reject all bidding operations atomically',async()=>{
  for(const status of ['UPCOMING','COMPLETE']) {
   const {store,send}=await fixture(status),before=await store.read();
-  for(const action of [{type:'selectTeam',id:'t1'},{type:'setBid',value:1200},{type:'resetBid'},{type:'sell'},{type:'unsold'}]) {
+  for(const action of [{type:'selectPlayer',id:'spl_1'},{type:'randomPlayer',category:'ALL'},{type:'selectTeam',id:'t1'},{type:'setBid',value:1200},{type:'resetBid'},{type:'sell'},{type:'unsold'}]) {
    const response=await send(action);assert.equal(response.status,400);assert.match((await response.json()).error,/only while the auction is live/);
    assert.deepEqual(await store.read(),before);
   }
@@ -30,7 +30,9 @@ test('Live allows selecting a team, setting bids and selling',async()=>{
 test('admin can switch Upcoming to Live and then bid; viewers still cannot',async()=>{
  const {store,send}=await fixture('UPCOMING');
  assert.equal((await send({type:'selectTeam',id:'t1'},'')).status,401);
+ assert.equal((await send({type:'selectPlayer',id:'spl_1'})).status,400);
  assert.equal((await send({type:'setPublication',publication:{status:'LIVE',startsAt:null,announcement:''}})).status,200);
+ assert.equal((await send({type:'selectPlayer',id:'spl_1'})).status,200);
  assert.equal((await send({type:'selectTeam',id:'t1'})).status,200);
  const doc=await store.read();
  assert.equal((await send({type:'setPublication',publication:{...doc.state.publication,status:'COMPLETE'}})).status,200);

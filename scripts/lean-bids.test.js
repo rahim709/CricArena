@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {MongoAuctionStore} from '../src/mongo-store.js';
+import {fakeMongo} from './fake-mongo.js';
+import {initialState} from '../src/seed.js';
+import {applyAction} from '../src/actions.js';
+test('bid updates send only bid metadata and preserve settings and ordering',async()=>{
+ const {client,db}=fakeMongo(),seed=initialState();
+ seed.publication.status='LIVE';seed.currentPlayerId=seed.players[0].id;seed.currentBid=seed.players[0].basePrice;
+ const store=await new MongoAuctionStore(client,db).open(seed);
+ const before=await db.collection('auctions').findOne({_id:'main'});
+ const collection=db.collection.bind(db);let written;
+ db.collection=name=>{const result=collection(name);if(name==='auctions'){const update=result.updateOne;result.updateOne=async(query,change,options)=>{written=change;return update(query,change,options);};}return result;};
+ const bid={playerId:seed.currentPlayerId,amount:seed.currentBid+100,teamId:seed.teams[0].id};
+ await store.transact(0,doc=>applyAction(doc,{type:'syncBid',bid}),{actionType:'syncBid'});
+ assert.deepEqual(Object.keys(written.$set).sort(),['currentBid','selectedTeamId','version','future','updatedAt'].sort());
+ const after=await db.collection('auctions').findOne({_id:'main'});
+ for(const field of ['config','publication','playerOrder','teamOrder','history','currentPlayerId'])assert.deepEqual(after[field],before[field]);
+ assert.equal(after.currentBid,bid.amount);assert.equal(after.selectedTeamId,bid.teamId);
+ await assert.rejects(store.transact(0,doc=>applyAction(doc,{type:'syncBid',bid}),{actionType:'syncBid'}),{status:409});
+});

@@ -16,7 +16,7 @@ export interface TeamStats {
   bought: Player[]; spent: number; remainingPurse: number; counts: Record<Category,number>;
   left: Record<Category,number>; totalCap: number; needed: number; activeMax: number; average: number; blockReason: string;
 }
-export interface AuctionSnapshot { state: AuctionState; version: number; historyCount: number; redoCount: number; stats: Record<string,TeamStats> }
+export interface AuctionSnapshot { capabilities?:{bidSync:boolean;atomicFinalization:boolean;websocket?:boolean}; state: AuctionState; version: number; historyCount: number; redoCount: number; stats: Record<string,TeamStats> }
 export interface Admin { id: string; username: string; displayName: string; role: 'admin' }
 export interface LoginProfile { displayName: string }
 export interface AdminSession { admin: Admin | null; loginProfile?: LoginProfile }
@@ -24,8 +24,12 @@ export type PlayerFields = Pick<Player,'name'|'category'|'basePrice'>;
 export type PlayerDraft = Omit<Player,'basePrice'> & {basePrice:number|string};
 export type NewPlayerDraft = Omit<PlayerFields,'basePrice'> & {basePrice:number|string};
 export type RulesDraft = {config:Record<keyof AuctionConfig,number|string>;teams:Team[]};
+export interface BidPayload {playerId:string;amount:number;teamId:string|null}
 export type AuctionAction =
-  | {type:'undo'|'redo'|'resetBid'|'sell'|'unsold'|'requeue'}
+  | {type:'undo'|'redo'|'resetBid'|'requeue'}
+  | {type:'sell'|'unsold';bid?:BidPayload}
+  | {type:'syncBid';bid:BidPayload}
+  | {type:'finalizeBid';result:'SOLD'|'UNSOLD';bid:BidPayload}
   | {type:'selectPlayer';id:string|null}
   | {type:'selectTeam'|'releasePlayer';id:string}
   | {type:'randomPlayer';category:Category|'ALL'}

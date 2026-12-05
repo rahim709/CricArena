@@ -1,3 +1,10 @@
+import './admin-refresh.test.mjs';
+import './shutdown.test.mjs';
+import './admin-bootstrap.test.mjs';
+import './publication-save.test.mjs';
+import './auction-socket.test.mjs';
+import './bid-sync.test.mjs';
+import './bid-draft.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GET, POST } from '../app/api/auction/[[...path]]/route.ts';

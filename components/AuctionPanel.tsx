@@ -11,7 +11,13 @@ import Link from 'next/link';
 import SplLogo from './SplLogo';
 import PlayerPhoto from './PlayerPhoto';
 import TeamLogo from './TeamLogo';
+import {connectAuctionSocket} from '../lib/auction-socket';
 import SquadScroll from './SquadScroll';
+import {AdminRefresh} from '../lib/admin-refresh';
+import {loadAdminBootstrap} from '../lib/admin-bootstrap';
+import {savePublicationChange} from '../lib/publication-save';
+import {BidSyncScheduler} from '../lib/bid-sync';
+import {BidDraftManager,bidBlockReason} from '../lib/bid-draft';
 import EditableTeamLogo from './EditableTeamLogo';
 import { prioritizeJaneradhar } from '../lib/teams';
 import { CATEGORIES, capKey } from '../lib/auction';
@@ -30,11 +36,13 @@ export default function AuctionPanel() {
   const [loginName, setLoginName] = useState(''), [loginPassword, setLoginPassword] = useState(''), [loginError, setLoginError] = useState('');
   const adminRef = useRef<Admin|null>(null);
   const [publicationDraft, setPublicationDraft] = useState<Publication|null>(null);
-  const publicationVersion = useRef(0);
+  const publicationBaseline = useRef<Publication|null>(null);
+  const latestPublication = useRef<Publication|null>(null);
   const [state, setState] = useState<AuctionState|null>(null), [historyCount, setHistoryCount] = useState(0), [redoCount,setRedoCount] = useState(0);
   const [serverStats, setServerStats] = useState<Record<string,TeamStats>>({}), [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(''), [legacyAvailable, setLegacyAvailable] = useState(false);
   const version = useRef(0), pending = useRef(false), settingsVersion = useRef(0), editVersion = useRef(0);
+  const [bidServiceReady,setBidServiceReady]=useState(false);
   const [ready, setReady] = useState(false), [saveStatus, setSaveStatus] = useState('Connecting…');
   const [tab, setActiveTab] = useState<Tab>('stage'), [category, setCategory] = useState<Category|'ALL'>('ALL');
   function setTab(next:Tab) {
@@ -70,6 +78,39 @@ export default function AuctionPanel() {
   const [newPlayer, setNewPlayer] = useState<NewPlayerDraft>({ name: '', category: 'Batsman', basePrice: '' });
   const [settings, setSettings] = useState<RulesDraft|null>(null), [customBid, setCustomBid] = useState('');
   const csvInput = useRef<HTMLInputElement>(null), jsonInput = useRef<HTMLInputElement>(null), dialogRef = useRef<HTMLDivElement>(null);
+  const adminRefresh=useRef<AdminRefresh|null>(null);
+  const bidSyncScheduler=useRef<BidSyncScheduler|null>(null);
+  const bidManagerRef=useRef<BidDraftManager|null>(null);
+  if(!bidManagerRef.current)bidManagerRef.current=new BidDraftManager({
+    adminId:()=>adminRef.current?.id || null,
+    storage:()=>typeof window!=='undefined'?window.localStorage:null,
+    send:sendAction,
+    onView:(snapshot,dirty)=>{
+      version.current=snapshot.version;latestPublication.current=snapshot.state.publication;setState(snapshot.state);setServerStats(snapshot.stats);setBidServiceReady(!!snapshot.capabilities?.bidSync && !!snapshot.capabilities?.atomicFinalization);
+      setHistoryCount(snapshot.historyCount);setRedoCount(snapshot.redoCount || 0);
+      setSaveStatus(dirty?'● Saving bid…':'● Saved to server');
+      bidSyncScheduler.current?.changed(dirty?bidManagerRef.current?.pendingKey || null:null);
+    },
+    onConflict:message=>setNotice(message,'error'),
+    onStorageError:()=>setNotice('Browser storage is unavailable. Keep this page open until the bid syncs.','error'),
+  });
+  const bidManager=bidManagerRef.current;
+  useEffect(()=>{
+    const scheduler=new BidSyncScheduler({
+      sync:async()=>{try{const result=await bidManager.synchronize();if(result)setLoadError('');}finally{void adminRefresh.current?.resume();}},
+      canSync:()=>!pending.current && !!adminRef.current && bidManager.supportsBids,
+      onError:async cause=>{
+        const error=toError(cause);setSaveStatus('● Bid pending · reconnecting…');
+        if(error.status===401)expireSession();
+        else {if(error.status!==409)setNotice('Bid save failed. Your pending bid is kept on this device.','error');await refresh();}
+      },
+    });
+    bidSyncScheduler.current=scheduler;
+    scheduler.changed(bidManager.pendingKey);
+    scheduler.setEnabled(!!adminRef.current && !pending.current && bidManager.supportsBids);
+    return ()=>{scheduler.dispose();bidSyncScheduler.current=null;};
+  },[]);
+  useEffect(()=>{bidSyncScheduler.current?.setEnabled(!!admin?.id && !busy && bidServiceReady);},[admin?.id,busy,bidServiceReady]);
   useEffect(() => {
     if (!editPhoto) { setEditPhotoPreview(''); return; }
     const url=URL.createObjectURL(editPhoto);setEditPhotoPreview(url);
@@ -77,41 +118,49 @@ export default function AuctionPanel() {
   }, [editPhoto]);
   useEffect(()=>{if(!editing)setEditPhoto(null);},[editing?.id]);
   function accept(snapshot:AuctionSnapshot) {
-    version.current = snapshot.version;
-    setState(snapshot.state); setServerStats(snapshot.stats); setHistoryCount(snapshot.historyCount);setRedoCount(snapshot.redoCount || 0);
-    setSaveStatus('● Saved to server'); setReady(true); setLoadError('');
+    bidManager.accept(snapshot);
+    setReady(true);setLoadError('');
   }
   function expireSession() {
-    adminRef.current=null;setAdmin(null);setState(null);setReady(false);
+    bidManager.clear();adminRef.current=null;setAdmin(null);setState(null);setReady(false);
     setSettings(null);setEditing(null);setModal(null);setPublicationDraft(null);
     setNotice('');setLoginError('Your session expired. Sign in again.');
   }
   async function refresh() {
-    try { accept(await loadAuction()); }
+    try { await bidManager.waitForSync().catch(()=>null);accept(await loadAuction()); }
     catch (cause) { const error=toError(cause); if(error.status===401){expireSession();return false;} setLoadError(error.message); setSaveStatus('● Server unavailable'); return false; }
     return true;
   }
   useEffect(() => {
-    let cancelled = false, inFlight = false;
+    let cancelled = false;
     const controller = new AbortController();
-    async function poll() {
-      if (pending.current || !adminRef.current || inFlight) return;
-      inFlight=true;
-      const requestedVersion = version.current;
-      try {
-        const snapshot = await loadAuction(controller.signal);
-        if (!cancelled && adminRef.current && !pending.current && requestedVersion === version.current) accept(snapshot);
-      } catch (cause) { const error=toError(cause); if (!cancelled) { if(error.status===401){expireSession();return;} setLoadError(error.message); setSaveStatus('● Reconnecting…'); } }
-      finally {inFlight=false;}
-    }
     try { setLegacyAvailable(!!localStorage.getItem('spl_season2_auction_v1')); } catch {}
     async function initialize() {
-      try { const session = await getAdminSession(controller.signal); if(cancelled)return;adminRef.current=session.admin;setAdmin(session.admin);setLoginProfile(session.loginProfile || null);setAuthChecked(true);if(session.admin)await poll(); }
-      catch(cause) { const error=toError(cause);if(!cancelled){setLoginError(error.message);setAuthChecked(true);}}
+      try {
+        const result=await loadAdminBootstrap(()=>getAdminSession(controller.signal),()=>loadAuction(controller.signal));
+        if(cancelled)return;
+        adminRef.current=result.session.admin;setAdmin(result.session.admin);setLoginProfile(result.session.loginProfile || null);setAuthChecked(true);
+        if(result.snapshot)accept(result.snapshot);
+        else if(result.error){const error=toError(result.error);if(error.status===401)expireSession();else{setLoadError(error.message);setSaveStatus('● Server unavailable');}}
+      } catch(cause) { const error=toError(cause);if(!cancelled){setLoginError(error.message);setAuthChecked(true);}}
     }
-    initialize(); const timer = setInterval(poll, 3000);
-    return () => { cancelled = true; clearInterval(timer); controller.abort(); };
+    void initialize();
+    return () => { cancelled = true;controller.abort(); };
   }, []);
+  useEffect(()=>{
+    if(!admin?.id)return;
+    const controller=new AbortController();
+    const refreshQueue=new AdminRefresh({
+      version:()=>version.current,
+      blocked:()=>pending.current || bidManager.isSyncing,
+      load:()=>loadAuction(controller.signal),
+      accept,
+      error:cause=>{const error=toError(cause);if(error.status===401)expireSession();else{setLoadError(error.message);setSaveStatus('● Reconnecting…');}},
+    });
+    adminRefresh.current=refreshQueue;
+    const disconnect=connectAuctionSocket(snapshot=>refreshQueue.receive(snapshot),()=>{});
+    return ()=>{refreshQueue.stop();if(adminRefresh.current===refreshQueue)adminRefresh.current=null;disconnect();controller.abort();};
+  },[admin?.id]);
   useEffect(() => {
     if (!modal && !editing) return;
     const previous = document.activeElement instanceof HTMLElement?document.activeElement:null;
@@ -128,18 +177,18 @@ export default function AuctionPanel() {
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('keydown', key); previous?.focus(); };
   }, [modal, !!editing]);
-  async function mutate(send:()=>Promise<AuctionSnapshot>, successMessage='Changes saved.') {
+  async function mutate(send:()=>Promise<AuctionSnapshot>, successMessage='Changes saved.',waitForBid=true) {
     if (pending.current) return false;
-    pending.current = true; setBusy(true); setSaveStatus('● Saving…');
-    try { accept(await send()); setNotice(successMessage,'success'); return true; }
+    pending.current = true;bidSyncScheduler.current?.setEnabled(false); setBusy(true); setSaveStatus('● Saving…');
+    try { if(waitForBid)await bidManager.waitForSync();accept(await send()); setNotice(successMessage,'success'); return true; }
     catch (cause) { const error=toError(cause);
       setNotice(error.status===409?'Auction updated elsewhere. Please try again with the latest state.':error.message,'error'); setSaveStatus('● Action not saved');
       if(error.status===401)expireSession();
-      if (error.status === 409) { await refresh(); setSettings(null); setEditing(null); setPublicationDraft(null); }
+      if (error.status === 409) { await refresh(); setSettings(null); setEditing(null); }
       return false;
-    } finally { pending.current = false; setBusy(false); }
+    } finally { pending.current = false; setBusy(false);void adminRefresh.current?.resume(); }
   }
-  function dispatch(action:AuctionAction, expectedVersion = version.current) { return mutate(()=>sendAction(expectedVersion,action),({selectPlayer:'Player selected.',randomPlayer:'Player selected.',setBid:'Bid updated.',resetBid:'Bid reset.',selectTeam:'Leading team updated.',sell:'Player sold.',unsold:'Player marked unsold.',requeue:'Unsold players returned to the pool.',addPlayer:'Player added.',editPlayer:'Player updated.',deletePlayer:'Player permanently deleted.',releasePlayer:'Player released.',undo:'Last action undone.',redo:'Action restored.',resetResults:'Auction results reset.',restore:'Backup restored.',settings:'Settings saved.',setPublication:'Public auction status updated.'} satisfies Partial<Record<AuctionAction['type'],string>> as Partial<Record<AuctionAction['type'],string>>)[action.type] || 'Changes saved.'); }
+  function dispatch(action:AuctionAction, expectedVersion?:number) { return mutate(()=>sendAction(expectedVersion ?? version.current,action),({selectPlayer:'Player selected.',randomPlayer:'Player selected.',setBid:'Bid updated.',resetBid:'Bid reset.',selectTeam:'Leading team updated.',sell:'Player sold.',unsold:'Player marked unsold.',requeue:'Unsold players returned to the pool.',addPlayer:'Player added.',editPlayer:'Player updated.',deletePlayer:'Player permanently deleted.',releasePlayer:'Player released.',undo:'Last action undone.',redo:'Action restored.',resetResults:'Auction results reset.',restore:'Backup restored.',settings:'Settings saved.',setPublication:'Public auction status updated.'} satisfies Partial<Record<AuctionAction['type'],string>> as Partial<Record<AuctionAction['type'],string>>)[action.type] || 'Changes saved.'); }
   async function changeTeamLogo(team:Team,file:File) {
     if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>15*1024*1024) {
       setNotice('Choose a JPEG, PNG or WebP logo up to 15 MB.','error');return;
@@ -174,7 +223,7 @@ export default function AuctionPanel() {
     setEditPhoto(file);setNotice('');
   }
   function teamStats(_state:AuctionState, id:string) { return serverStats[id]; }
-  function blockReason(_state:AuctionState, id:string) { return serverStats[id]?.blockReason || ''; }
+  function blockReason(currentState:AuctionState, id:string) { const player=currentState.players.find(p=>p.id===currentState.currentPlayerId);return player?bidBlockReason(serverStats[id],player.category,currentState.currentBid):'Select a player first.'; }
   function confirmHistory(type:'undo'|'redo') {
     const expectedVersion=version.current;
     confirmAction(type==='undo'?'Undo last action?':'Redo last action?',
@@ -183,9 +232,10 @@ export default function AuctionPanel() {
   }
   function confirmAction(title:string, message:string, action:Modal['action']) { setModal({ title, message, action }); }
   async function choose(id:string|null) { if (await dispatch({ type: 'selectPlayer', id })) setCustomBid(''); }
-  function changeBid(value:number) { return dispatch({ type: 'setBid', value }); }
+  function localBidChange(change:()=>void) {try {change();}catch(cause){setNotice(toError(cause).message,'error');}}
+  function changeBid(value:number) {localBidChange(()=>bidManager.setAmount(value));}
   async function finish(sold:boolean) {
-    if (await dispatch({ type: sold ? 'sell' : 'unsold' })) setNotice(sold ? 'Player sold. The team squad and purse have been updated.' : 'Player marked unsold.');
+    if (await mutate(()=>bidManager.finalize(sold?'sell':'unsold'),sold?'Player sold.':'Player marked unsold.',false)) setNotice(sold ? 'Player sold. The team squad and purse have been updated.' : 'Player marked unsold.');
   }
   function addPlayer(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -233,7 +283,7 @@ export default function AuctionPanel() {
     });
   }
   function updatePublication<K extends keyof Publication>(field:K, value:Publication[K]) {
-    if (!publicationDraft) publicationVersion.current = version.current;
+    if (!publicationDraft) publicationBaseline.current = {...state!.publication};
     setPublicationDraft({ ...(publicationDraft || state!.publication), [field]: value });
   }
   function localDateInput(value:string|null) {
@@ -244,8 +294,9 @@ export default function AuctionPanel() {
   async function savePublication(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const publication = publicationDraft || state!.publication;
-    if (await dispatch({ type: 'setPublication', publication }, publicationDraft ? publicationVersion.current : version.current)) {
-      setPublicationDraft(null); setNotice('Public auction status updated. Viewers will see it within about 12 seconds.');
+    const baseline=publicationDraft ? publicationBaseline.current || state!.publication : state!.publication;
+    if (await mutate(()=>savePublicationChange(baseline,publication,{version:()=>version.current,current:()=>latestPublication.current || baseline,send:sendAction,load:loadAuction}), 'Public auction status updated.')) {
+      setPublicationDraft(null); setNotice('Public auction status updated. Connected viewers will receive the update automatically.');
     }
   }
   async function signIn(event:FormEvent<HTMLFormElement>) {
@@ -255,8 +306,10 @@ export default function AuctionPanel() {
     finally{pending.current=false;setBusy(false);}
   }
   async function signOut() {
-    try { await logoutAdmin();adminRef.current=null;setAdmin(null);setState(null);setReady(false);setSettings(null);setEditing(null);setModal(null);setNotice(''); }
+    if(pending.current)return;pending.current=true;setBusy(true);
+    try { await bidManager.waitForSync();if(bidManager.supportsBids)await bidManager.synchronize();await logoutAdmin();bidManager.clear();adminRef.current=null;setAdmin(null);setState(null);setReady(false);setSettings(null);setEditing(null);setModal(null);setNotice(''); }
     catch(cause){const error=toError(cause);setNotice(error.message);}
+    finally {pending.current=false;setBusy(false);}
   }
   if (!authChecked) return <main><div className="card">Checking admin session…</div></main>;
   if (!admin) return <main className="login-page"><section className="card login-card"><Link className="login-public-link" href="/">← Back to the public auction</Link><span className="eyebrow">SPL SEASON 2</span><h1>{loginProfile?.displayName ? `Welcome, ${loginProfile.displayName}` : 'Auction admin'}</h1><p>Sign in to manage players, teams and live bidding.</p><form onSubmit={signIn}><label>Email or phone<input required placeholder="Email address or phone number" autoComplete="username" value={loginName} onChange={e=>setLoginName(e.target.value)} disabled={busy}/></label><label>Password<input required type="password" autoComplete="current-password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} disabled={busy}/></label>{loginError&&<div className="alert-box" role="alert">{loginError}</div>}<button className="btn btn-primary" disabled={busy}>{busy?'Signing in…':'Sign in'}</button></form></section></main>;
@@ -266,8 +319,8 @@ export default function AuctionPanel() {
   const available = state.players.filter(p => p.status === 'AVAILABLE');
   const pool = available.filter(p => category === 'ALL' || p.category === category);
   const visible = state.players.filter(p => p.name.toLowerCase().includes(search.toLowerCase()) && (masterCategory === 'ALL' || p.category === masterCategory) && (status === 'ALL' || p.status === status));
-  const auctionLive=state.publication.status==='LIVE';
-  const phaseReason=auctionLive?'':state.publication.status==='COMPLETE'?'Auction completed. Bidding is closed.':'Auction upcoming. Bidding opens when the auction goes live.';
+  const auctionLive=state.publication.status==='LIVE' && bidServiceReady;
+  const phaseReason=!bidServiceReady?'The auction service needs an update before bids can be saved.':auctionLive?'':state.publication.status==='COMPLETE'?'Auction completed. Bidding is closed.':'Auction upcoming. Bidding opens when the auction goes live.';
   const totalCap = CATEGORIES.reduce((sum,c) => sum + state.config[capKey[c]], 0);
   const rules = settings || { config: state.config, teams: state.teams };
   function updateRules(next:RulesDraft) { if(!settings)settingsVersion.current=version.current;setSettings(structuredClone(next)); }
@@ -283,20 +336,20 @@ export default function AuctionPanel() {
     </div>
     <main>
       <div className="page-heading"><div><p className="eyebrow">SPL / {tab==='stage'?'AUCTION ROOM':tab==='squads'?'SQUADS':tab==='master'?'PLAYER POOL':'SETTINGS'}</p><h2>{tab==='stage'?'The auction room':tab==='squads'?'Your teams, at a glance':tab==='master'?'Player directory':'Auction settings'}</h2><p className="page-description">{tab==='stage'?'Select a player, place a bid, build your squad.':tab==='squads'?'Every signing and every squad in one place.':tab==='master'?'Manage the players taking part in Season 2.':'Manage team names, auction rules and backups.'}</p></div><div className="history-actions"><button className="btn btn-outline undo-button" disabled={!historyCount||busy} onClick={()=>confirmHistory('undo')}>↶ Undo</button><button className="btn btn-outline undo-button" disabled={!redoCount||busy} onClick={()=>confirmHistory('redo')}>↷ Redo</button></div></div>
-      {tab==='backup'&&<section className="publication-panel"><div className="publication-heading"><div><span className="eyebrow">PUBLIC WEBSITE</span><h3>What your fans see</h3></div><span className={`publication-status ${(state.publication?.status||'UPCOMING').toLowerCase()}`}>{({UPCOMING:'Upcoming',LIVE:'Live now',COMPLETE:'Complete'})[state.publication?.status||'UPCOMING']}</span></div><form onSubmit={savePublication}><div className="publication-fields"><label>Auction status<select value={(publicationDraft||state.publication).status} onChange={e=>updatePublication('status',e.target.value as Publication['status'])}><option value="UPCOMING">Upcoming</option><option value="LIVE">Live</option><option value="COMPLETE">Complete</option></select></label><label>Scheduled start (your local time)<input type="datetime-local" value={localDateInput((publicationDraft||state.publication).startsAt)} onChange={e=>updatePublication('startsAt',e.target.value?new Date(e.target.value).toISOString():null)}/></label><label>Public announcement<input type="text" maxLength={300} placeholder="Optional message for spectators" value={(publicationDraft||state.publication).announcement} onChange={e=>updatePublication('announcement',e.target.value)}/></label><button className="btn btn-primary">Update public page</button></div><p className="publication-note">An Upcoming auction goes Live automatically at its scheduled start. You can also start it manually. Set Complete when the auction ends.</p></form></section>}
+      {tab==='backup'&&<section className="publication-panel"><div className="publication-heading"><div><span className="eyebrow">PUBLIC WEBSITE</span><h3>What your fans see</h3></div><span className={`publication-status ${(state.publication?.status||'UPCOMING').toLowerCase()}`}>{({UPCOMING:'Upcoming',LIVE:'Live now',COMPLETE:'Complete'})[state.publication?.status||'UPCOMING']}</span></div><form onSubmit={savePublication}><fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}><div className="publication-fields"><label>Auction status<select value={(publicationDraft||state.publication).status} onChange={e=>updatePublication('status',e.target.value as Publication['status'])}><option value="UPCOMING">Upcoming</option><option value="LIVE">Live</option><option value="COMPLETE">Complete</option></select></label><label>Scheduled start (your local time)<input type="datetime-local" value={localDateInput((publicationDraft||state.publication).startsAt)} onChange={e=>updatePublication('startsAt',e.target.value?new Date(e.target.value).toISOString():null)}/></label><label>Public announcement<input type="text" maxLength={300} placeholder="Optional message for spectators" value={(publicationDraft||state.publication).announcement} onChange={e=>updatePublication('announcement',e.target.value)}/></label><button className="btn btn-primary" disabled={busy} aria-busy={busy}>{busy ? 'Saving status…' : 'Update public page'}</button></div></fieldset><p className="publication-note">An Upcoming auction goes Live automatically at its scheduled start. You can also start it manually. Set Complete when the auction ends.</p></form></section>}
       {tab==='stage'&&<div className="auction-summary"><div><span className="summary-value">{available.length}<small> / {state.players.length}</small></span><span className="summary-label">Players remaining</span></div><div><span className="summary-value">{state.players.filter(p=>p.status==='SOLD').length}</span><span className="summary-label">Players sold</span></div><div><span className="summary-value">{fmt(state.config.totalPurse)}<small> pts</small></span><span className="summary-label">Purse per team</span></div><div><span className="summary-value">{totalCap}<small> players</small></span><span className="summary-label">Squad size · {state.config.capBatsman} BAT / {state.config.capAllRounder} AR / {state.config.capBowler} BOWL</span></div></div>}
       {loadError && <div className="alert-box" role="alert">{loadError} Changes are not saved until the server responds.</div>}
       {notification && <div key={notification.id} className={`admin-toast ${notification.tone}`} role={notification.tone==='error'?'alert':'status'} aria-atomic="true"><span>{notice}</span><button type="button" aria-label="Dismiss notification" onClick={()=>setNotice('')}>×</button></div>}
       {tab==='stage' && <>
         <div className="stage-grid">
           <section className="card player-card"><div className="card-title"><span>01 / On the block</span><span className="quiet-label">{pool.length} in this pool</span></div>
-            <div className="player-spotlight"><PlayerPhoto player={current} size={340} className="player-photo-spotlight"/><div className="player-name-big">{current?.name || 'Who’s next?'}</div><div className="player-badge">{current?.category.toUpperCase() || 'UP NEXT'}</div><div className="base-price-tag">Base Price: {fmt(current?.basePrice||0)} pts</div></div>
-            <div className="player-selector-bar"><Categories all value={category} onChange={e=>setCategory(e.target.value as Category|'ALL')}/><select style={{flex:1}} aria-label="Select next player" value={pool.some(p=>p.id===state.currentPlayerId)?state.currentPlayerId || '':''} onChange={e=>choose(e.target.value)}><option value="">-- Select Next Player --</option>{pool.map(p=><option key={p.id} value={p.id}>{p.name} [{p.category}] - Base: {p.basePrice}</option>)}</select></div>
-            <div className="player-selector-bar"><button className="btn btn-primary" style={{flex:1,justifyContent:'center'}} onClick={()=>dispatch({type:'randomPlayer',category})}>Pick a random player</button><button className="btn btn-outline" onClick={()=>{const unsold=state.players.filter(p=>p.status==='UNSOLD');if(!unsold.length)return setNotice('No unsold players.');confirmAction('Re-auction unsold',`Return ${unsold.length} unsold players to the available pool?`,()=>dispatch({type:'requeue'}));}}>Re-auction unsold</button></div>
+            <div className="player-spotlight"><PlayerPhoto player={current} size={340} eager className="player-photo-spotlight"/><div className="player-name-big">{current?.name || 'Who’s next?'}</div><div className="player-badge">{current?.category.toUpperCase() || 'UP NEXT'}</div><div className="base-price-tag">Base Price: {fmt(current?.basePrice||0)} pts</div></div>
+            <div className="player-selector-bar"><Categories all value={category} onChange={e=>setCategory(e.target.value as Category|'ALL')}/><select style={{flex:1}} aria-label="Select next player" disabled={!auctionLive} value={pool.some(p=>p.id===state.currentPlayerId)?state.currentPlayerId || '':''} onChange={e=>choose(e.target.value)}><option value="">-- Select Next Player --</option>{pool.map(p=><option key={p.id} value={p.id}>{p.name} [{p.category}] - Base: {p.basePrice}</option>)}</select></div>
+            <div className="player-selector-bar"><button className="btn btn-primary" style={{flex:1,justifyContent:'center'}} disabled={!auctionLive} onClick={()=>dispatch({type:'randomPlayer',category})}>Pick a random player</button><button className="btn btn-outline" onClick={()=>{const unsold=state.players.filter(p=>p.status==='UNSOLD');if(!unsold.length)return setNotice('No unsold players.');confirmAction('Re-auction unsold',`Return ${unsold.length} unsold players to the available pool?`,()=>dispatch({type:'requeue'}));}}>Re-auction unsold</button></div>
           </section>
           <section className="card bidding-card"><div className="card-title"><span>02 / Place your bid</span><span className="rule-badge">Purse protection on</span></div>{!auctionLive&&<p className="auction-phase-notice" role="status">{phaseReason}</p>}<fieldset className="bidding-controls" disabled={!auctionLive||busy}><div className="bid-display"><div><div className="stat-label">CURRENT BID</div><div className="bid-amount" aria-live="polite">{fmt(state.currentBid)}</div></div><div style={{textAlign:'right'}}><div className="stat-label">HIGHEST BIDDER</div><div style={{fontSize:'1.3rem',fontWeight:800}}>{state.teams.find(t=>t.id===state.selectedTeamId)?.name||'None Selected'}</div></div></div>
-            <div className="quick-bids">{[100,200,500,1000,2000].map(n=><button key={n} disabled={!current} onClick={()=>changeBid(state.currentBid+n)}>+{n}</button>)}<form onSubmit={e=>{e.preventDefault();changeBid(Number(customBid));}} style={{display:'flex',gap:7}}><input type="number" aria-label="Custom bid" placeholder="Custom Bid" style={{width:125}} value={customBid} onChange={e=>setCustomBid(e.target.value)} min={current?.basePrice||1} required/><button disabled={!current}>Set</button></form><button onClick={()=>dispatch({type:'resetBid'})} style={{color:'var(--danger)'}}>Reset Bid</button></div>
-            <p className="field-heading">Choose a team <span>Limits update automatically</span></p><div className="team-bid-grid">{displayTeams.map(t=>{const stats=teamStats(state,t.id),reason=phaseReason || (stats.needed===0?'Squad limit reached.':blockReason(state,t.id)),limitMessage=reason.replace('Squad is full.','Squad limit reached.').replace(' quota is full.',' limit reached.');return <div key={t.id} className={`team-choice ${reason?'has-limit':''}`} tabIndex={reason?0:undefined} aria-label={reason?`${t.name}: ${limitMessage}`:undefined}><button disabled={!current||!!reason||busy} title={limitMessage||'Select this team'} className={`team-select-btn franchise-${state.teams.findIndex(team=>team.id===t.id) % 7} ${state.selectedTeamId===t.id?'selected':''} ${reason?'blocked':''}`} onClick={()=>dispatch({type:'selectTeam',id:t.id})}><span className="bid-team-identity"><TeamLogo team={t} size={42}/><span className="t-btn-name">{t.name}</span></span><span className="t-btn-max">Max Bid: <b style={{color:reason?'var(--danger)':'var(--gold)'}}>{fmt(stats.activeMax)}</b> ({stats.bought.length}/{stats.totalCap})</span>{((current&&reason)||stats.needed===0)&&<span className="team-limit-message">{limitMessage}</span>}</button>{reason&&<span className="team-limit-tooltip" aria-hidden="true">{limitMessage}</span>}</div>;})}</div><div className="action-row"><button className="btn btn-success" disabled={!current} onClick={()=>finish(true)}>SOLD</button><button className="btn btn-danger" disabled={!current} onClick={()=>finish(false)}>UNSOLD</button></div>
+            <div className="quick-bids">{[100,200,500,1000,2000].map(n=><button key={n} disabled={!current} onClick={()=>localBidChange(()=>bidManager.increase(n))}>+{n}</button>)}<form onSubmit={e=>{e.preventDefault();changeBid(Number(customBid));}} style={{display:'flex',gap:7}}><input type="number" aria-label="Custom bid" placeholder="Custom Bid" style={{width:125}} value={customBid} onChange={e=>setCustomBid(e.target.value)} min={current?.basePrice||1} required/><button disabled={!current}>Set</button></form><button onClick={()=>localBidChange(()=>bidManager.reset())} style={{color:'var(--danger)'}}>Reset Bid</button></div>
+            <p className="field-heading">Choose a team <span>Limits update automatically</span></p><div className="team-bid-grid">{displayTeams.map(t=>{const stats=teamStats(state,t.id),reason=phaseReason || (stats.needed===0?'Squad limit reached.':blockReason(state,t.id)),limitMessage=reason.replace('Squad is full.','Squad limit reached.').replace(' quota is full.',' limit reached.');return <div key={t.id} className={`team-choice ${reason?'has-limit':''}`} tabIndex={reason?0:undefined} aria-label={reason?`${t.name}: ${limitMessage}`:undefined}><button disabled={!current||!!reason||busy} title={limitMessage||'Select this team'} className={`team-select-btn franchise-${state.teams.findIndex(team=>team.id===t.id) % 7} ${state.selectedTeamId===t.id?'selected':''} ${reason?'blocked':''}`} onClick={()=>localBidChange(()=>bidManager.selectTeam(t.id))}><span className="bid-team-identity"><TeamLogo team={t} size={42}/><span className="t-btn-name">{t.name}</span></span><span className="t-btn-max">Max Bid: <b style={{color:reason?'var(--danger)':'var(--gold)'}}>{fmt(stats.activeMax)}</b> ({stats.bought.length}/{stats.totalCap})</span>{((current&&reason)||stats.needed===0)&&<span className="team-limit-message">{limitMessage}</span>}</button>{reason&&<span className="team-limit-tooltip" aria-hidden="true">{limitMessage}</span>}</div>;})}</div><div className="action-row"><button className="btn btn-success" disabled={!current} onClick={()=>finish(true)}>SOLD</button><button className="btn btn-danger" disabled={!current} onClick={()=>finish(false)}>UNSOLD</button></div>
           </fieldset></section>
         </div>
         <section className="team-overview"><div className="section-heading"><div><p className="eyebrow">THE FRANCHISES</p><h3>Team overview</h3></div><button className="text-button" onClick={()=>setTab('squads')}>View full squads <span aria-hidden="true">→</span></button></div><div className="teams-strip">{displayTeams.map(t=>{const stats=teamStats(state,t.id);return <article className={`team-card franchise-${state.teams.findIndex(team=>team.id===t.id) % 7}`} key={t.id}><div className="team-identity"><TeamLogo team={t} size={80} className="overview-team-logo"/><div><h4>{t.name}</h4><p>{stats.bought.length} of {stats.totalCap} players signed</p></div></div><div className="team-finance"><span className="stat-label">Purse left</span><strong>{fmt(stats.remainingPurse)}<small> pts</small></strong></div><div className="team-finance"><span className="stat-label">Max bid</span><strong>{fmt(stats.activeMax)}</strong></div><div className="team-quota">{CATEGORIES.map((c,i)=><span key={c} title={c}><b>{['BAT','AR','BOWL'][i]}</b> {stats.counts[c]}/{state.config[capKey[c]]}</span>)}</div><div className="squad-progress" role="progressbar" aria-label={`${t.name} squad filled`} aria-valuenow={stats.bought.length} aria-valuemin={0} aria-valuemax={stats.totalCap}><span style={{width:`${stats.totalCap?Math.min(100,stats.bought.length/stats.totalCap*100):0}%`}}/></div></article>;})}</div></section>
