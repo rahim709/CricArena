@@ -16,6 +16,16 @@ export async function disableBackendApiToken(directory) {
       if(updated!==content)await writeFile(path,updated);
     } catch(error) {if(error.code!=='ENOENT')throw error;}
   }
+  const documentation=join(directory,'README.md');
+  try {
+    const content=await readFile(documentation,'utf8');
+    let updated=content;
+    updated=updated.replace("Keep `BACKEND_API_TOKEN` identical in backend `.env` and Next.js `.env.local`; this protects the server-to-server connection in addition to the admin session.","The deployed server does not require a shared API token. The frontend needs only BACKEND_URL; admin sessions remain mandatory for protected endpoints.");
+    updated=updated.replace("All routes except `/health` also require the configured server-to-server token, if set. The Next.js proxy supplies it; the browser never sees it.","No shared API token is required by the deployed server. Admin sessions still protect private state, exports and mutations.");
+    updated=updated.replace(", even when the server token is configured","");
+    updated=updated.replace(" It still uses the configured server-to-server token through the Next.js proxy."," It is available through the Next.js proxy without a shared API token.");
+    if(updated!==content)await writeFile(documentation,updated);
+  } catch(error) {if(error.code!=='ENOENT')throw error;}
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   const frontend=fileURLToPath(new URL('../',import.meta.url));
