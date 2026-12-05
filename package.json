@@ -11,7 +11,9 @@
     "backend:separate": "node scripts/separate-backend.mjs",
     "typecheck": "tsc --noEmit",
     "push:github": "node scripts/push-github.mjs",
-    "backend:disable-token": "node scripts/configure-backend.mjs"
+    "backend:disable-token": "node scripts/configure-backend.mjs",
+    "backend:scheduled-live": "node scripts/enable-scheduled-live.mjs",
+    "backend:live-controls": "node scripts/enable-live-controls.mjs"
   },
   "dependencies": {
     "next": "^16.0.0",

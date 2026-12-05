@@ -1,3 +1,5 @@
+import {enableLiveControls} from './enable-live-controls.mjs';
+import {enableScheduledLive} from './enable-scheduled-live.mjs';
 import {disableBackendApiToken} from './configure-backend.mjs';
 import {spawnSync} from 'node:child_process';
 import {existsSync,copyFileSync} from 'node:fs';
@@ -23,6 +25,8 @@ try {
   for(const repository of repositories)console.log(repository.directory+' → '+repository.url);
  } else {
   await disableBackendApiToken(backend);
+  await enableScheduledLive(backend);
+  await enableLiveControls(backend);
   copyFileSync(join(frontend,'scripts/backend.gitignore'),join(backend,'.gitignore'));
   copyFileSync(join(frontend,'scripts/backend.production.env.example'),join(backend,'.env.production.example'));
   for(const {directory,url} of repositories) {

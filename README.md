@@ -54,7 +54,7 @@ Cross-origin requests and OPTIONS preflight are supported by both API layers. Re
 
 Visitors can follow the auction at `/` without logging in. The page shows Upcoming, Live or Complete, a scheduled start/countdown, the currently bidding player and leading team while Live, plus expandable purchased-player lists for every team. It refreshes from the backend every twelve seconds.
 
-In `/admin`, use **What your fans see** in Settings to choose the public status, set the scheduled time, and optionally add an announcement, then click **Update public page**. A scheduled time does not automatically start bidding; the admin changes the status to Live. Mark Complete when the auction finishes. Existing auctions default to Upcoming until an admin updates them. No database reset or reseed is required.
+In `/admin`, use **What your fans see** in Settings to choose the public status, set the scheduled time, and optionally add an announcement, then click **Update public page**. An Upcoming auction switches to Live on the first public/admin refresh at or after its scheduled start. Viewer refreshes run every 12 seconds; no admin needs to be signed in. Mark Complete when the auction finishes. Existing auctions default to Upcoming until an admin updates them. No database reset or reseed is required.
 
 ## Player images
 
@@ -87,3 +87,7 @@ Run `npm run push:github` from CricArena in a terminal authenticated with GitHub
 The backend production environment template is scripts/backend.production.env.example; the publish command also copies it to the backend as .env.production.example. Set actual values in the hosting dashboard. Configure BACKEND_URL on the frontend server. SITE_URL is optional. Keep MongoDB and Supabase credentials on the backend. Rotate credentials previously shared in chat before deploying.
 
 The frontend uses one server-side BACKEND_URL for all auth, auction, upload, and public-feed proxy requests. API-token protection is disabled by running `npm run backend:disable-token` from the frontend; the publish command also applies this change. Admin login and all administrative permissions stay enforced. Redeploy both services after this change.
+
+To install the automatic scheduled-start backend update, run `npm run backend:scheduled-live` from CricArena, then restart or redeploy the backend. The publish command also applies it. The transition is saved atomically in MongoDB and audited; Live and Complete auctions are left unchanged. On serverless hosting, if nobody is viewing, the transition runs on the next request.
+
+Bidding controls (team selection, bid changes, Sold and Unsold) require Live status in both the frontend and backend. Player preparation and settings remain available before the start. The publish command installs this backend guard along with scheduled start; `npm run backend:live-controls` applies just the guard locally.
